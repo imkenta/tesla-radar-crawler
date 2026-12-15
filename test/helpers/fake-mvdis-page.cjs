@@ -50,6 +50,7 @@ function addOptions(doc, sel, items) {
  *  stationDelay/windowDelay/plateTypeDelay：各層 DWR 回應延遲(ms)
  *  stationDuplicates/windowDuplicates/plateTypeDuplicates：該層回應額外重複幾次（模擬重複 callback）
  *  duplicateGap：重複 callback 的間隔(ms)
+ *  plateTypes：getPlateType 回傳的車牌別清單（預設 g、h；模擬站方某類牌選完後選項被拿掉）
  */
 function createFakeMvdisPage(opts = {}) {
     const o = {
@@ -92,7 +93,7 @@ function createFakeMvdisPage(opts = {}) {
         removeOpts(el('selEnergyType'));
         addOptions(doc, el('selCarType'), [{ value: '', text: '請選擇' }, { value: 'C', text: '汽車' }, { value: 'M', text: '機車' }]);
         addOptions(doc, el('selEnergyType'), [{ value: '', text: '請選擇' }, { value: 'C', text: '非電能' }, { value: 'E', text: '純電能' }]);
-        history = PLATE_TYPE_HISTORY;
+        history = o.plateTypes || PLATE_TYPE_HISTORY;
         refreshFilterPlateType();
     }
 

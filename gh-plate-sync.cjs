@@ -134,7 +134,7 @@ let consecutiveCaptchaRejects = 0;
 // 軟封鎖偵測；form-incomplete（頁面 chkForm 的「請選擇…」alert＝下拉沒填齊，DWR 晚回造成）與 IP 無關，
 // 另以「同站連續」計數（FORM_INCOMPLETE_BAILOUT_THRESHOLD）。這裡的累計只用於結尾統計 log。
 const submitRejectTotals = { [REJECT_TYPES.CAPTCHA]: 0, [REJECT_TYPES.FORM_INCOMPLETE]: 0, [REJECT_TYPES.UNKNOWN_DIALOG]: 0 };
-const formFillStats = { refills: 0, verifyFailedToFullNav: 0, imageNotReady: 0 };
+const formFillStats = { refills: 0, verifyFailedToFullNav: 0, imageNotReady: 0, plateTypeAbsent: 0 };
 
 // 全程掛在 page 上的 dialog 記錄器：記下並 dismiss 所有 alert（含填表階段的，例如 station 62 的「進口車」提醒——
 // 沒有 listener 時 dialog 會一直開著、卡住後續 evaluate）。送出階段用 alertEvents 的游標取「這次送出之後」的訊息。
@@ -689,7 +689,7 @@ class SyncStats {
         const captchaRate = this.captchaAttempts > 0 ? Math.round(this.captchaSuccess/this.captchaAttempts*100) : 0;
         console.log(`   - CAPTCHA: ${this.captchaSuccess}/${this.captchaAttempts} (${captchaRate}%)`);
         console.log(`   - Submit rejects: captcha=${submitRejectTotals[REJECT_TYPES.CAPTCHA]} form-incomplete=${submitRejectTotals[REJECT_TYPES.FORM_INCOMPLETE]} unknown-dialog=${submitRejectTotals[REJECT_TYPES.UNKNOWN_DIALOG]}`);
-        console.log(`   - Form fill: refills=${formFillStats.refills} verifyFailedToFullNav=${formFillStats.verifyFailedToFullNav} captchaImageNotReady=${formFillStats.imageNotReady}`);
+        console.log(`   - Form fill: refills=${formFillStats.refills} verifyFailedToFullNav=${formFillStats.verifyFailedToFullNav} captchaImageNotReady=${formFillStats.imageNotReady} plateTypeAbsent=${formFillStats.plateTypeAbsent}`);
         console.log(`   - Runtime: ${runtime.toFixed(2)}s`);
 
         if (PREFLIGHT_ONLY) return; // 暖身探測不寫 sync_logs，避免灌噪音列
@@ -1035,6 +1035,7 @@ async function processStation(page, deptId, station) {
 
         let attempts = 0;
         let success = false;
+        let skippedAbsent = false;
         let collectedPlates = [];
         const maxQueryAttempts = 10;
 
@@ -1107,6 +1108,16 @@ async function processStation(page, deptId, station) {
                 log: (m) => console.log(m),
             });
             if (formResult.tries > 1) formFillStats.refills += formResult.tries - 1;
+            if (formResult.optionAbsent) {
+                // 站方此刻沒有這一類牌：選單已載好、唯獨缺這一類（連續兩次、含一次完整重填確認）。
+                // 等同查詢結果 0 面：staging 不寫入（站開始時已清空），不計表單問題、不擋 swap。
+                // 頁面停在表單、沒有結果頁可 Return，下一類必須 Full Nav（isFirstQueryInStation 不變）。
+                formFillStats.plateTypeAbsent++;
+                formProblems.reset(); // 已確定結果：前一類累積的表單問題次數不帶到下一類
+                console.log(`    [Form] 本站目前沒有「${typeName}」選項（現有 ${formResult.presentOptions.join('、')}），視為 0 面，略過。`);
+                skippedAbsent = true;
+                break;
+            }
             if (!formResult.ok) {
                 formFillStats.verifyFailedToFullNav++;
                 console.log(`    [Form] 原頁重填 ${formResult.tries} 次仍不全${formResult.budgetExceeded ? '（總時間超限）' : ''}（缺 ${formResult.missing.join(',')}），放棄本 attempt。`);
@@ -1238,6 +1249,8 @@ async function processStation(page, deptId, station) {
 
             if (!success) console.log('\n    [Wait] No confirmed state found, retrying...');
         }
+
+        if (skippedAbsent) continue;
 
         if (!success && !stationAborted) {
             // attempt 全數耗盡仍無法取得結果（OCR 連敗、ProtocolError 連命中等），

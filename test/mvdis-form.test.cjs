@@ -428,3 +428,131 @@ test('H2 quick：已通過就不做任何動作；缺車牌別才呼叫 quickFil
   assert.equal(res3.ok, true);
   assert.deepEqual(calls3, ['full:station']);
 });
+
+// ---------------------------------------------------------------------------
+// 車牌別選項不存在（2026-12-15 嘉義市監理站租賃牌選完 → 選單拿掉「電動租賃車」，舊版整輪失敗）
+// ---------------------------------------------------------------------------
+
+const ONLY_G = [{ code: 'g', name: '自用小客車（電動）' }, { code: 'j', name: '大營客車（電動）' }];
+const RENTAL = { ...PARAMS, pType: 'h' };
+const absentErr = (confirmed = true) => Object.assign(new FormFieldError('option-absent', '#selPlateType', 'h', '沒有'), { presentOptions: ['g:電動自小客'], confirmed });
+
+test('option-absent：車牌別選單已載好但沒有 h → option-absent 並附現有選項（不是 option-timeout）', withPage({ plateTypes: ONLY_G }, async (page) => {
+  await assert.rejects(
+    fillForm(page, RENTAL, { ...FAST, optionTimeout: 600 }),
+    (e) => e instanceof FormFieldError && e.code === 'option-absent' && e.selector === '#selPlateType'
+      && Array.isArray(e.presentOptions) && e.presentOptions.join(',') === 'g:自用小客車（電動）,j:大營客車（電動）',
+  );
+}));
+
+test('option-absent：車牌別選單根本沒載（只有「請選擇」）→ 仍是 option-timeout', withPage({}, async (page) => {
+  // 不選車種／能源：#selPlateType 只有 value=0
+  await assert.rejects(
+    selectWithEvent(page, '#selPlateType', 'h', { optionTimeout: 400 }),
+    (e) => e instanceof FormFieldError && e.code === 'option-timeout',
+  );
+}));
+
+test('option-absent：只限車牌別；監理單位（selDeptCode）缺選項維持 option-timeout', withPage({}, async (page) => {
+  await assert.rejects(
+    selectWithEvent(page, '#selDeptCode', '9', { optionTimeout: 400 }),
+    (e) => e instanceof FormFieldError && e.code === 'option-timeout',
+  );
+}));
+
+test('fillAndVerifyForm：full 模式連兩次（第二次從 dept 完整重填）都不存在 → optionAbsent，只花 2 次', async () => {
+  const froms = [];
+  const res = await fillAndVerifyForm({}, RENTAL, {
+    fill: async (_p, _q, o) => { froms.push(o.from); throw absentErr(); },
+    inspect: async () => ['selPlateType'],
+  });
+  assert.deepEqual({ ok: res.ok, tries: res.tries, optionAbsent: res.optionAbsent }, { ok: false, tries: 2, optionAbsent: true });
+  assert.deepEqual(froms, ['dept', 'dept']);
+  assert.deepEqual(res.presentOptions, ['g:電動自小客']);
+});
+
+test('fillAndVerifyForm：quick 只缺車牌別且不存在 → 下一次從 dept 重填確認後才 optionAbsent', async () => {
+  const calls = [];
+  const res = await fillAndVerifyForm({}, RENTAL, {
+    mode: 'quick', quickRestoreMs: 50, quickRestorePollMs: 10,
+    quickFill: async () => { calls.push('quick'); throw absentErr(); },
+    fill: async (_p, _q, o) => { calls.push('full:' + o.from); throw absentErr(); },
+    inspect: async () => ['selPlateType'],
+  });
+  assert.equal(res.optionAbsent, true);
+  assert.deepEqual(calls, ['quick', 'full:dept']);
+});
+
+test('fillAndVerifyForm：第一次不存在、完整重填後出現 → 正常 ok（不誤判沒有牌）', async () => {
+  let n = 0;
+  const res = await fillAndVerifyForm({}, RENTAL, {
+    fill: async () => { n++; if (n === 1) throw absentErr(); },
+    inspect: async () => (n < 2 ? ['selPlateType'] : []),
+  });
+  assert.deepEqual({ ok: res.ok, tries: res.tries, optionAbsent: res.optionAbsent }, { ok: true, tries: 2, optionAbsent: undefined });
+});
+
+test('fillAndVerifyForm：不存在與逾時交錯 → 不認定 optionAbsent，照舊回 ok=false', async () => {
+  let n = 0;
+  const res = await fillAndVerifyForm({}, RENTAL, {
+    fill: async () => { n++; throw n % 2 ? absentErr() : new FormFieldError('option-timeout', '#selPlateType', 'h'); },
+    inspect: async () => ['selPlateType'],
+  });
+  assert.equal(res.ok, false);
+  assert.notEqual(res.optionAbsent, true);
+  assert.equal(res.tries, 3);
+});
+
+test('fillAndVerifyForm（假頁面端到端）：站方沒有 h → optionAbsent；有 h → 照常填齊', async () => {
+  const p1 = createFakeMvdisPage({ plateTypes: ONLY_G });
+  try {
+    const res = await fillAndVerifyForm(p1, RENTAL, { ...FAST, optionTimeout: 500 });
+    assert.equal(res.optionAbsent, true);
+    assert.ok(res.presentOptions.includes('g:自用小客車（電動）'));
+  } finally { p1.stop(); }
+  const p2 = createFakeMvdisPage({});
+  try {
+    const res = await fillAndVerifyForm(p2, RENTAL, FAST);
+    assert.equal(res.ok, true);
+  } finally { p2.stop(); }
+});
+
+test('審查 H1：兩次都是舊清單（未確認站方重新回應）→ 不認定 optionAbsent', async () => {
+  const res = await fillAndVerifyForm({}, RENTAL, {
+    fill: async () => { throw absentErr(false); },
+    inspect: async () => ['selPlateType'],
+  });
+  assert.notEqual(res.optionAbsent, true);
+  assert.equal(res.ok, false);
+});
+
+test('審查 H1：表單被洗壞（不只缺車牌別）時的 option-absent 不算觀察', async () => {
+  const res = await fillAndVerifyForm({}, RENTAL, {
+    fill: async () => { throw absentErr(true); },
+    inspect: async () => ['selCarType', 'selPlateType'],
+  });
+  assert.notEqual(res.optionAbsent, true);
+});
+
+test('審查 H1 回歸：第一次清單沒有 h、之後站方回應慢到超過重建等待（重播舊清單）→ 不得判定沒有牌', async () => {
+  const page = createFakeMvdisPage({ plateTypes: ONLY_G });
+  const w = page.dom.window;
+  const orig = w.getPlateType;
+  let n = 0;
+  w.getPlateType = () => { n++; if (n === 1) return orig(); /* 之後的 DWR 一直沒回來 */ };
+  try {
+    const res = await fillAndVerifyForm(page, RENTAL, { optionTimeout: 1500, rebuildTimeout: 1500, quietMs: 60 });
+    assert.notEqual(res.optionAbsent, true);
+    assert.ok(n >= 2, '確認那次應該重新向站方要清單');
+  } finally { page.stop(); }
+});
+
+test('審查 M1：清單新拿到時快速判定——預設 12 秒選項等待下，兩次確認仍遠低於一次逾時', async () => {
+  const page = createFakeMvdisPage({ plateTypes: ONLY_G });
+  try {
+    const t0 = Date.now();
+    const res = await fillAndVerifyForm(page, RENTAL, { quietMs: 60 });
+    assert.equal(res.optionAbsent, true);
+    assert.ok(Date.now() - t0 < 8000, `花了 ${Date.now() - t0}ms`);
+  } finally { page.stop(); }
+});
