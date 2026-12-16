@@ -197,7 +197,7 @@ async function processSoldNotifications(supabase, send) {
                         </table>
                         <p style="color: #666; margin-top: 30px;">該車牌已從監理站選號清單中移除，若您尚未完成領牌手續，表示該號牌已被他人選購。</p>
                         <p style="margin-top: 20px;">
-                            <a href="https://teslastudio.netlify.app" style="background: #e82127; color: white; padding: 12px 24px; text-decoration: none; border-radius: 99px; font-weight: bold; display: inline-block;">前往選號助手尋找其他號牌</a>
+                            <a href="https://teslatw-club.com/tools/plate-picker" style="background: #e82127; color: white; padding: 12px 24px; text-decoration: none; border-radius: 99px; font-weight: bold; display: inline-block;">前往選號助手尋找其他號牌</a>
                         </p>
                         <hr style="border: 0; border-top: 1px solid #eee; margin: 30px 0;" />
                         <p style="font-size: 0.8em; color: #999;">此信件為系統自動發送，請勿直接回覆。該車牌已售出，系統已自動將其自您的收藏清單中清除。</p>
